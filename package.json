@@ -1,0 +1,15 @@
+{
+  "name": "casa-al-dia",
+  "private": true,
+  "type": "module",
+  "description": "Tareas del hogar en familia: página estática + funciones de Netlify para notificaciones push",
+  "scripts": {
+    "test": "node test/logic.test.mjs && node test/avisos.test.mjs"
+  },
+  "dependencies": {
+    "firebase-admin": "^12.1.0"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

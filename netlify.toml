@@ -1,0 +1,28 @@
+# La página es estática (carpeta public, sin build). Las funciones de netlify/functions mandan las notificaciones.
+# Importante: las funciones solo se publican con deploy desde Git o con Netlify CLI (no con "arrastrar y soltar").
+[build]
+  publish = "public"
+  command = ""
+
+[functions]
+  directory = "netlify/functions"
+  node_bundler = "esbuild"
+
+[[headers]]
+  for = "/*.js"
+  [headers.values]
+    Cache-Control = "no-cache"
+
+[[headers]]
+  for = "/sw.js"
+  [headers.values]
+    Cache-Control = "no-cache"
+    Service-Worker-Allowed = "/"
+
+# OPCIONAL: si el login con Google falla en celulares (sobre todo Safari en iPhone),
+# descomentá esto, poné tu projectId y en firebase-config.js cambiá authDomain por tu dominio de Netlify.
+# [[redirects]]
+#   from = "/__/auth/*"
+#   to = "https://TU-PROYECTO.firebaseapp.com/__/auth/:splat"
+#   status = 200
+#   force = true

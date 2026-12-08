@@ -1,0 +1,76 @@
+rules_version = '2';
+// Reglas de Firestore para Casa al día.
+// Antes de publicarlas, reemplazá ADMIN_EMAIL por tu email en minúsculas (el mismo que adminEmail en firebase-config.js).
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null && request.auth.token.email_verified == true; }
+    function email() { return request.auth.token.email.lower(); }
+    function hogar(hid) { return get(/databases/$(database)/documents/hogares/$(hid)).data; }
+    function esMiembro(hid) { return signedIn() && email() in hogar(hid).miembros; }
+    function esAdmin(hid) { return signedIn() && email() in hogar(hid).admins; }
+
+    function tareaValida() {
+      let d = request.resource.data;
+      return d.nombre is string && d.nombre.size() > 0 && d.nombre.size() <= 80
+        && d.tipo in ['ord', 'ext']
+        && d.valor is int && d.valor >= 0 && d.valor <= 1000
+        && (d.tipo == 'ext' || (d.cada is int && d.cada >= 1 && d.cada <= 365))
+        && (d.proxima == null || d.proxima is string)
+        && d.activa is bool
+        && d.rev is int;
+    }
+
+    match /hogares/{hid} {
+      allow read: if esMiembro(hid);
+      // Solo el admin configurado puede crear el hogar, y queda como admin y miembro.
+      allow create: if signedIn() && email() == 'ADMIN_EMAIL'
+        && email() in request.resource.data.admins && email() in request.resource.data.miembros;
+      // Los admins editan nombre y miembros; nadie puede sacarse a sí mismo de admin (evita quedar sin admins).
+      allow update: if esAdmin(hid)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['nombre', 'miembros', 'admins'])
+        && email() in request.resource.data.admins
+        && request.resource.data.miembros.hasAll(request.resource.data.admins);
+      allow delete: if false;
+
+      match /tareas/{id} {
+        allow read: if esMiembro(hid);
+        allow create: if esMiembro(hid) && tareaValida() && request.resource.data.rev == 0;
+        // Control de concurrencia en el servidor: cada escritura sube la revisión exactamente en 1.
+        allow update: if esMiembro(hid) && tareaValida() && request.resource.data.rev == resource.data.rev + 1;
+        allow delete: if esAdmin(hid);
+      }
+
+      match /eventos/{id} {
+        allow read: if esMiembro(hid);
+        // Cada evento queda firmado por quien lo hizo; los automáticos registran quién los ejecutó.
+        allow create: if esMiembro(hid)
+          && request.resource.data.tipo in ['hecha', 'pospuesta', 'cancelada', 'auto', 'creada', 'reprogramada', 'editada', 'archivada', 'restaurada']
+          && request.resource.data.fecha is string
+          && request.resource.data.ts == request.time
+          && (request.resource.data.por == request.auth.uid
+              || (request.resource.data.por == 'sistema' && request.resource.data.ejecutadoPor == request.auth.uid));
+        allow update: if false;
+        // "Deshacer": solo el autor y durante 15 minutos.
+        allow delete: if esMiembro(hid) && resource.data.por == request.auth.uid
+          && request.time < resource.data.ts + duration.value(15, 'm');
+      }
+
+      // Dispositivos con notificaciones activadas: el id del documento es el token de FCM.
+      // Solo los lee la función programada (con credenciales de servidor) y cada persona el suyo.
+      match /tokens/{tok} {
+        allow get: if signedIn() && resource.data.uid == request.auth.uid;
+        allow create, update: if esMiembro(hid) && request.resource.data.uid == request.auth.uid
+          && request.resource.data.keys().hasOnly(['uid', 'creado', 'ua']);
+        allow delete: if signedIn() && resource.data.uid == request.auth.uid;
+      }
+
+      match /usuarios/{uid} {
+        allow read: if esMiembro(hid);
+        allow write: if esMiembro(hid) && request.auth.uid == uid
+          && request.resource.data.keys().hasOnly(['nombre', 'email', 'color', 'avisos'])
+          && request.resource.data.email == email();
+      }
+    }
+  }
+}
