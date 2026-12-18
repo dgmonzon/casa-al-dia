@@ -1,5 +1,5 @@
 // Arma los avisos que tocan en una hora dada. Lógica pura (sin Firebase): se testea con node.
-import { addD, AVISOS_DEF } from '../../public/logic.js';
+import { addD, AVISOS_DEF, ordenPendientes } from '../../public/logic.js';
 export { AVISOS_DEF };
 
 /** Fecha 'AAAA-MM-DD', hora (0-23) y día de la semana (0 = domingo) en la zona horaria del hogar. */
@@ -21,7 +21,7 @@ const lista = (ts, max = 4) => {
  */
 export function armarAvisos({ usuarios, tareas, eventos = [], hoy, hora, dia }) {
   const activas = tareas.filter(t => t.activa && t.proxima);
-  const deHoy = activas.filter(t => t.proxima <= hoy).sort((a, b) => (b.posp || 0) - (a.posp || 0) || a.nombre.localeCompare(b.nombre));
+  const deHoy = activas.filter(t => t.proxima <= hoy).sort(ordenPendientes);
   const sinDecidir = deHoy.filter(t => t.ultima !== hoy);
   const out = [];
   let semana = null;
@@ -34,7 +34,7 @@ export function armarAvisos({ usuarios, tareas, eventos = [], hoy, hora, dia }) 
     }
     if (a.noche && hora === a.horaNoche && sinDecidir.length) {
       out.push({ uid: u.id, tag: 'noche', title: sinDecidir.length === 1 ? 'Queda 1 tarea sin decidir' : `Quedan ${sinDecidir.length} tareas sin decidir`,
-        body: `Si nadie hace nada, pasan a mañana: ${lista(sinDecidir, 3)}` });
+        body: `Si nadie hace nada, las postergables pasan a mañana y el resto se descarta: ${lista(sinDecidir, 3)}` });
     }
     if (a.semanal && dia === 0 && hora === a.horaNoche) {
       semana ??= resumenSemana(usuarios, eventos, hoy);

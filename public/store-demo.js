@@ -2,7 +2,7 @@
 // Permite cambiar de "persona" para probar puntajes y el registro de quién hizo qué.
 import { hoy, addD, parse, PCTS, puntos, hecha, posponer, cancelar, arrastrar, UxError, STALE } from './logic.js';
 
-const KEY = 'casa-al-dia-demo-v1';
+const KEY = 'casa-al-dia-demo-v2';
 const USERS = [
   { uid: 'u-ana', email: 'ana@ejemplo.com', nombre: 'Ana', color: '#1f4fd1' },
   { uid: 'u-beto', email: 'beto@ejemplo.com', nombre: 'Beto', color: '#e2562f' },
@@ -15,28 +15,28 @@ function prng(a) { return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.i
 function semilla() {
   const r = prng(11), h0 = hoy(), tareas = {}, eventos = [];
   const base = [
-    ['Tender la cama', 'ord', 1, 5], ['Lavar los platos', 'ord', 1, 10], ['Barrer toda la casa', 'ord', 2, 15],
-    ['Poner ropa a lavar', 'ord', 3, 10], ['Regar las plantas', 'ord', 3, 5], ['Limpiar el baño', 'ord', 7, 25],
-    ['Cambiar las sábanas', 'ord', 14, 15], ['Limpiar la heladera', 'ext', null, 30], ['Limpiar los vidrios', 'ext', null, 40],
+    ['Tender la cama', 'ord', 1, 5, false], ['Lavar los platos', 'ord', 1, 10, false], ['Barrer toda la casa', 'ord', 2, 15, true],
+    ['Poner ropa a lavar', 'ord', 3, 10, true], ['Regar las plantas', 'ord', 3, 5, false], ['Limpiar el baño', 'ord', 7, 25, true],
+    ['Cambiar las sábanas', 'ord', 14, 15, true], ['Limpiar la heladera', 'ext', null, 30, true], ['Limpiar los vidrios', 'ext', null, 40, false],
   ];
-  base.forEach(([nombre, tipo, cada, valor], i) => {
+  base.forEach(([nombre, tipo, cada, valor, postergable], i) => {
     const id = 't' + i;
     tareas[id] = { id, nombre, tipo, cada, valor, proxima: addD(h0, tipo === 'ext' ? (i === 7 ? -6 : 5) : -14 + (i % 3)),
-      ultima: null, ultimaPor: null, posp: 0, activa: true, resp: null, nota: '', rev: 0, creadoPor: 'u-ana', creadoTs: Date.now() };
+      ultima: null, ultimaPor: null, posp: 0, postergable, activa: true, resp: null, nota: '', rev: 0, creadoPor: 'u-ana', creadoTs: Date.now() };
   });
   const ev = (t, d, x) => eventos.push({ id: nid(), tareaId: t.id, nombre: t.nombre, fecha: d, ts: +parse(d) + (8 + r() * 13) * 36e5, ...x });
   for (let k = -14; k < 0; k++) {
     const d = addD(h0, k);
     for (const t of Object.values(tareas)) {
       const a = arrastrar(t, d);
-      if (a) { Object.assign(t, a.next); ev(t, d, { tipo: 'auto', por: 'sistema', desde: a.desde, hasta: d, dias: a.dias }); }
+      if (a) { Object.assign(t, a.next); ev(t, d, a.tipo === 'auto' ? { tipo: 'auto', por: 'sistema', desde: a.desde, hasta: d, dias: a.dias } : { tipo: 'descartada', por: 'sistema', desde: a.desde, hasta: a.next.proxima }); }
       if (t.proxima !== d) continue;
       const u = USERS[Math.floor(r() * 3)].uid, x = r();
       if (x < 0.72) {
         const pct = PCTS[Math.floor(r() * 4)];
         Object.assign(t, hecha(t, { h: d, uid: u, pct, proxima: t.tipo === 'ext' ? addD(d, 25) : null }));
         ev(t, d, { tipo: 'hecha', por: u, pct, puntos: puntos(t.valor, pct), hasta: t.proxima });
-      } else if (x < 0.85) {
+      } else if (x < 0.85 && t.postergable) {
         const dias = 1 + Math.floor(r() * 2), desde = t.proxima;
         Object.assign(t, posponer(t, { h: d, dias }));
         ev(t, d, { tipo: 'pospuesta', por: u, dias, desde, hasta: t.proxima });

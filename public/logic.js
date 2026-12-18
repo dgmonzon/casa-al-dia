@@ -30,6 +30,7 @@ export function hecha(cur, { h, uid, pct, proxima }) {
 
 /** Posponer X días desde la fecha planificada (o desde hoy si ya venció). */
 export function posponer(cur, { h, dias }) {
+  if (!cur.postergable) throw new UxError('Esta tarea no se puede posponer.');
   dias = Math.trunc(Number(dias));
   if (!(dias >= 1 && dias <= 365)) throw new UxError('Elegí entre 1 y 365 días.');
   const base = cur.proxima && cur.proxima > h ? cur.proxima : h;
@@ -51,12 +52,31 @@ export function cancelar(cur, { h, fecha }) {
   return { ...cur, proxima: fecha, posp: 0 };
 }
 
-/** Lo que quedó sin decidir pasa solo a hoy. Devuelve null si no hay nada que arrastrar. */
+/** Primera fecha del ciclo de una ordinaria (planificada + k·cada) que cae hoy o después. */
+export function cicloDesde(cur, h) {
+  const c = cur.cada || 1;
+  let p = cur.proxima || h;
+  while (p < h) p = addD(p, c);
+  return p;
+}
+
+/**
+ * Lo que quedó sin decidir de días anteriores. Devuelve null si no hay nada que hacer.
+ * Postergable: pasa solo a hoy ({ tipo: 'auto' }). No postergable: se descarta ({ tipo: 'descartada' }):
+ * la ordinaria vuelve en su próximo ciclo (hoy, si le toca) y la extraordinaria queda sin fecha.
+ */
 export function arrastrar(cur, h) {
   if (!cur.activa || !cur.proxima || cur.proxima >= h) return null;
+  if (!cur.postergable) {
+    const proxima = cur.tipo === 'ord' ? cicloDesde(cur, h) : null;
+    return { tipo: 'descartada', next: { ...cur, proxima }, desde: cur.proxima };
+  }
   const dias = diff(cur.proxima, h);
-  return { next: { ...cur, proxima: h, posp: (cur.posp || 0) + dias }, dias, desde: cur.proxima };
+  return { tipo: 'auto', next: { ...cur, proxima: h, posp: (cur.posp || 0) + dias }, dias, desde: cur.proxima };
 }
+
+/** Orden de la lista de pendientes: primero las nuevas, después las postergadas (menos postergadas antes). */
+export const ordenPendientes = (a, b) => (a.posp || 0) - (b.posp || 0) || a.nombre.localeCompare(b.nombre);
 
 /** Fechas en que aparece una tarea entre `desde` y `hasta`. Las repeticiones futuras de una ordinaria son estimadas. */
 export function ocurrencias(t, desde, hasta, h) {
@@ -73,12 +93,13 @@ export function ocurrencias(t, desde, hasta, h) {
 
 /** Resumen de un conjunto de eventos para el panel. */
 export function estadisticas(evs) {
-  const k = { hechas: 0, pctSum: 0, posp: 0, auto: 0, canc: 0 };
+  const k = { hechas: 0, pctSum: 0, posp: 0, auto: 0, canc: 0, desc: 0 };
   const personas = {}, tareas = {};
   const P = id => personas[id] ??= { n: 0, pts: 0, pctSum: 0, pp: 0, c: 0 };
   for (const e of evs) {
-    if (!['hecha', 'pospuesta', 'auto', 'cancelada'].includes(e.tipo)) continue;
-    const T = tareas[e.tareaId] ??= { id: e.tareaId, nombre: e.nombre, h: 0, pctSum: 0, pp: 0, auto: 0, c: 0, quien: {} };
+    if (!['hecha', 'pospuesta', 'auto', 'cancelada', 'descartada'].includes(e.tipo)) continue;
+    const T = tareas[e.tareaId] ??= { id: e.tareaId, nombre: e.nombre, h: 0, pctSum: 0, pp: 0, auto: 0, c: 0, desc: 0, quien: {} };
+    if (e.tipo === 'descartada') { k.desc++; T.desc++; continue; }
     if (e.tipo === 'hecha') {
       k.hechas++; k.pctSum += e.pct; T.h++; T.pctSum += e.pct; T.quien[e.por] = (T.quien[e.por] || 0) + 1;
       const p = P(e.por); p.n++; p.pts += e.puntos || 0; p.pctSum += e.pct;

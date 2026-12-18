@@ -18,6 +18,7 @@ service cloud.firestore {
         && (d.tipo == 'ext' || (d.cada is int && d.cada >= 1 && d.cada <= 365))
         && (d.proxima == null || d.proxima is string)
         && d.activa is bool
+        && (!('postergable' in d) || d.postergable is bool)
         && d.rev is int;
     }
 
@@ -45,7 +46,7 @@ service cloud.firestore {
         allow read: if esMiembro(hid);
         // Cada evento queda firmado por quien lo hizo; los automáticos registran quién los ejecutó.
         allow create: if esMiembro(hid)
-          && request.resource.data.tipo in ['hecha', 'pospuesta', 'cancelada', 'auto', 'creada', 'reprogramada', 'editada', 'archivada', 'restaurada']
+          && request.resource.data.tipo in ['hecha', 'pospuesta', 'cancelada', 'auto', 'descartada', 'creada', 'reprogramada', 'editada', 'archivada', 'restaurada']
           && request.resource.data.fecha is string
           && request.resource.data.ts == request.time
           && (request.resource.data.por == request.auth.uid

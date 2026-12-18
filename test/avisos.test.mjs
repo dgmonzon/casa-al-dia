@@ -16,8 +16,8 @@ const tareas = [
 let r = armarAvisos({ usuarios, tareas, hoy, hora: 8, dia: 0 });
 assert.deepEqual(r.map(x => x.uid), ['a', 'c']);
 assert.equal(r[0].title, 'Hoy hay 2 tareas');
-assert.equal(r[0].body, 'Barrer, Baño · 1 te toca a vos');
-assert.equal(r[1].body, 'Barrer, Baño');
+assert.equal(r[0].body, 'Baño, Barrer · 1 te toca a vos'); // primero las nuevas, después las postergadas
+assert.equal(r[1].body, 'Baño, Barrer');
 
 const eventos = [
   { tipo: 'hecha', por: 'c', puntos: 20, fecha: '2026-12-03' },

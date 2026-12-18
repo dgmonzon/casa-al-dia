@@ -1,5 +1,5 @@
 // app.js — interfaz de Casa al día. Los datos pasan por un "store" (Firebase o demo) con la misma interfaz.
-import { hoy, addD, parse, AVISOS_DEF, PCTS, LBL, puntos, UxError, hecha, posponer, cancelar, siguienteCiclo, arrastrar, ocurrencias, estadisticas } from './logic.js';
+import { hoy, addD, parse, AVISOS_DEF, PCTS, LBL, puntos, UxError, hecha, posponer, cancelar, siguienteCiclo, arrastrar, ordenPendientes, ocurrencias, estadisticas } from './logic.js';
 import CONFIG from './firebase-config.js';
 
 const $ = s => document.querySelector(s);
@@ -17,10 +17,10 @@ const FACE = { 70: ['#f29d38', 'M9 21h14'], 80: ['#f5c330', 'M9 20q7 3.5 14 0'],
 const face = (p, sz = 34) => { const [c, m] = FACE[p]; return `<svg width="${sz}" height="${sz}" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="15" fill="${c}"/><circle cx="11" cy="13" r="2" fill="#1a1a1a"/><circle cx="21" cy="13" r="2" fill="#1a1a1a"/><path d="${m}" stroke="#1a1a1a" stroke-width="2.2" stroke-linecap="round" fill="${p === 100 ? '#1a1a1a' : 'none'}"/></svg>`; };
 
 const CASA = `<svg class="casa" viewBox="0 0 190 96" aria-hidden="true"><rect x="0" y="92" width="190" height="4" fill="rgba(255,255,255,.22)"/><path d="M40 92V48l36-28 36 28v44z" fill="rgba(255,255,255,.12)" stroke="#fff" stroke-width="2.5" stroke-linejoin="round"/><path d="M30 52l46-36 46 36" fill="none" stroke="#ffc531" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><rect x="66" y="64" width="20" height="28" rx="2" fill="#ffc531"/><rect x="50" y="56" width="12" height="12" rx="1.5" fill="none" stroke="#fff" stroke-width="2"/><rect x="90" y="56" width="12" height="12" rx="1.5" fill="none" stroke="#fff" stroke-width="2"/><path d="M150 92v-26" stroke="#fff" stroke-width="2.5"/><circle cx="150" cy="58" r="12" fill="rgba(255,255,255,.14)" stroke="#fff" stroke-width="2.5"/><path d="M168 92c0-12 6-18 12-20" fill="none" stroke="#fff" stroke-width="2"/><circle cx="25" cy="26" r="6" fill="#ffc531"/></svg>`;
-const nuevoDraft = () => ({ nombre: '', tipo: 'ord', cada: 3, proxima: hoy(), valor: 10, resp: '', nota: '' });
+const nuevoDraft = () => ({ nombre: '', tipo: 'ord', cada: 3, proxima: hoy(), valor: 10, resp: '', nota: '', postergable: false });
 const S = {
   pantalla: 'cargando', user: null, hogar: null, tareas: new Map(), evs: [], usuarios: new Map(), listo: false,
-  view: VIEWS[location.hash.slice(1)] ? location.hash.slice(1) : 'hoy', open: null, pv: {}, draft: nuevoDraft(), edit: null,
+  view: VIEWS[location.hash.slice(1)] ? location.hash.slice(1) : 'hoy', sel: null, open: null, pv: {}, draft: nuevoDraft(), edit: null,
   showArch: false, agDate: hoy(), agN: 7, rFrom: addD(hoy(), -6), rTo: hoy(), rEvs: null, ftipo: '', push: '', busy: false, today: hoy(), err: '', perfil: null,
 };
 const LIVE_FROM = addD(hoy(), -60);
@@ -28,7 +28,7 @@ let store, unsub = [];
 
 /* ---------- utilidades de datos ---------- */
 const lista = () => [...S.tareas.values()];
-const pendientesHoy = () => { const h = hoy(); return lista().filter(t => t.activa && t.proxima && t.proxima <= h).sort((a, b) => (b.posp || 0) - (a.posp || 0) || a.nombre.localeCompare(b.nombre)); };
+const pendientesHoy = () => { const h = hoy(); return lista().filter(t => t.activa && t.proxima && t.proxima <= h).sort(ordenPendientes); };
 const hechasHoy = () => S.evs.filter(e => e.tipo === 'hecha' && e.fecha === hoy()).sort((a, b) => b.ts - a.ts);
 const usr = id => S.usuarios.get(id);
 const nm = id => id === 'sistema' ? 'Automático' : (usr(id)?.nombre || 'Alguien') + (id === S.user?.uid ? ' (vos)' : '');
@@ -56,7 +56,7 @@ async function accion(t, build, evFn, okMsg) {
   S.busy = true; render();
   try {
     const res = await store.aplicar(t.id, t.rev || 0, build, { ...ev, nombre: t.nombre, por: S.user.uid, fecha: hoy() });
-    S.open = null; S.pv = {};
+    S.sel = null; S.open = null; S.pv = {};
     toast(okMsg(res.next), () => store.deshacer(t.id, res).then(() => toast('Listo, se deshizo.'), e => toast(msg(e))));
   } catch (e) { toast(msg(e)); }
   finally { S.busy = false; render(); }
@@ -69,14 +69,15 @@ const pospo = (t, d) => { const h = hoy();
 const cance = t => { const h = hoy(), f = S.pv.cf || null;
   accion(t, c => cancelar(c, { h, fecha: f }), n => ({ tipo: 'cancelada', desde: t.proxima, hasta: n.proxima }), n => `Cancelada. Vuelve el ${fD(n.proxima)}`); };
 
-/** Al abrir la app (y al cambiar el día): lo vencido sin decidir pasa solo a hoy, registrado como "automático". */
+/** Al abrir la app (y al cambiar el día): lo vencido sin decidir pasa solo a hoy si es postergable ("automático"); si no, se descarta. */
 async function arrastrarTodo() {
   const h = hoy();
   for (const t of lista()) {
     const a = arrastrar(t, h); if (!a) continue;
+    const ev = a.tipo === 'auto' ? { tipo: 'auto', desde: a.desde, hasta: h, dias: a.dias } : { tipo: 'descartada', desde: a.desde, hasta: a.next.proxima };
     try {
-      await store.aplicar(t.id, t.rev || 0, c => { const x = arrastrar(c, h); if (!x) throw new UxError('ya hecho'); return x.next; },
-        { tipo: 'auto', nombre: t.nombre, por: 'sistema', ejecutadoPor: S.user.uid, fecha: h, desde: a.desde, hasta: h, dias: a.dias });
+      await store.aplicar(t.id, t.rev || 0, c => { const x = arrastrar(c, h); if (!x || x.tipo !== a.tipo) throw new UxError('ya hecho'); return x.next; },
+        { ...ev, nombre: t.nombre, por: 'sistema', ejecutadoPor: S.user.uid, fecha: h });
     } catch { /* otra persona ya lo hizo: la revisión cambió */ }
   }
 }
@@ -107,6 +108,7 @@ function renderTop() {
 
 function chips(t) {
   const out = [t.tipo === 'ord' ? `<li class="chip">Cada ${dias(t.cada || 1)}</li>` : `<li class="chip ext">Extraordinaria</li>`];
+  if (t.postergable) out.push(`<li class="chip">Postergable</li>`);
   if (t.posp) out.push(`<li class="chip warn">Pospuesta ${t.posp}×</li>`);
   if (t.resp) out.push(`<li>${who(t.resp)}</li>`);
   out.push(`<li>${t.ultima ? `Última: ${fD(t.ultima)}${t.ultimaPor ? ' · ' + esc(nm(t.ultimaPor)) : ''}` : 'Nunca hecha'}</li>`);
@@ -115,7 +117,7 @@ function chips(t) {
 
 function card(t, est) {
   if (est) return `<article class="task est"><div class="tmain"><div><h3>${esc(t.nombre)}</h3><p class="note" style="margin:4px 0 0">Estimada, si se cumple a tiempo</p></div><div class="pts"><b>${esc(t.valor)}</b><span>pts</span></div></div></article>`;
-  const h = hoy(), open = S.open?.id === t.id ? S.open.k : null, dis = S.busy ? 'disabled' : '', ya = t.ultima === h;
+  const h = hoy(), sel = S.sel === t.id, open = sel && S.open?.id === t.id ? S.open.k : null, dis = S.busy ? 'disabled' : '', ya = t.ultima === h;
   const futura = t.proxima > h;
   let panel = '';
   if (open === 'done') panel = `<div class="panel"><p>¿Qué tan completa quedó?</p><div class="faces">${PCTS.map(p => `<button type="button" data-act="done" data-p="${p}" ${dis}>${face(p)}${LBL[p]}<small>${p}% · +${puntos(t.valor, p)}</small></button>`).join('')}</div>
@@ -125,16 +127,16 @@ function card(t, est) {
   if (open === 'cancel') panel = t.tipo === 'ord'
     ? `<div class="panel"><p>Se saltea hasta el próximo ciclo: ${fD(siguienteCiclo(t, h))}.</p><button class="b" type="button" data-act="cancel" ${dis}>Confirmar cancelación</button></div>`
     : `<div class="panel"><p>Elegí la nueva fecha</p><div class="row"><input type="date" data-f="cf" min="${addD(h, 1)}" value="${esc(S.pv.cf || '')}" aria-label="Nueva fecha"><button class="b" type="button" data-act="cancel" ${dis}>Cancelar y reprogramar</button></div></div>`;
-  return `<article class="task" data-id="${esc(t.id)}"><div class="tmain"><div><h3>${esc(t.nombre)}</h3>${chips(t)}${t.nota ? `<p class="note" style="margin:8px 0 0">${esc(t.nota)}</p>` : ''}</div><div class="pts"><b>${esc(t.valor)}</b><span>pts</span></div></div>
-  <div class="acts"><button class="b do" type="button" data-act="open" data-k="done" ${ya ? 'disabled' : ''}>${ya ? 'Hecha hoy' : futura ? 'Hacerla hoy' : 'Hecha'}</button>
-  <button class="b" type="button" data-act="open" data-k="post">Posponer</button><button class="b ghost" type="button" data-act="open" data-k="cancel">Cancelar</button></div>${panel}</article>`;
+  return `<article class="task ${sel ? 'sel' : ''}" data-id="${esc(t.id)}"><div class="tmain" data-act="sel" role="button" tabindex="0" aria-expanded="${sel}"><div><h3>${esc(t.nombre)}</h3>${chips(t)}${t.nota ? `<p class="note" style="margin:8px 0 0">${esc(t.nota)}</p>` : ''}</div><div class="pts"><b>${esc(t.valor)}</b><span>pts</span></div></div>
+  ${sel ? `<div class="acts"><button class="b do" type="button" data-act="open" data-k="done" ${ya ? 'disabled' : ''}>${ya ? 'Hecha hoy' : futura ? 'Hacerla hoy' : 'Hecha'}</button>
+  ${t.postergable ? '<button class="b" type="button" data-act="open" data-k="post">Posponer</button>' : ''}<button class="b ghost" type="button" data-act="open" data-k="cancel">Cancelar</button></div>${panel}` : ''}</article>`;
 }
 
 const loading = () => !S.listo ? `<p class="note">Cargando tareas…</p>` : '';
 
 function vHoy() {
   const due = pendientesHoy(), hh = hechasHoy(), man = lista().filter(t => t.activa && t.proxima === addD(hoy(), 1));
-  return `<div class="wrap"><div class="sh"><h2>Para hoy</h2><p>Decidí qué hacer, qué posponer y qué cancelar. Lo que quede sin decidir pasa solo a mañana.</p></div>${loading()}
+  return `<div class="wrap"><div class="sh"><h2>Para hoy</h2><p>Tocá una tarea para hacerla, posponerla o cancelarla. Las postergables que queden sin decidir pasan solas a mañana; el resto se descarta.</p></div>${loading()}
   ${due.length ? due.map(t => card(t)).join('') : S.listo ? `<div class="empty"><h3>${S.tareas.size ? 'Nada pendiente para hoy' : 'Todavía no hay tareas'}</h3><p>${S.tareas.size ? 'La casa está al día.' : 'Creá las primeras desde la pestaña Tareas: hay ideas listas para cargar.'}</p>${S.tareas.size ? '' : '<a class="b do" href="#tareas" style="display:inline-grid;place-items:center;text-decoration:none">Crear tareas</a>'}</div>` : ''}
   ${hh.length ? `<h2 class="sub">Hechas hoy</h2>${hh.map(e => `<div class="done">${face(e.pct, 30)}<div class="n"><b>${esc(e.nombre)}</b><span>${who(e.por)} · ${e.pct}% · ${fH(e.ts)}</span></div><div class="pts"><b style="font-size:20px">+${esc(e.puntos)}</b></div></div>`).join('')}` : ''}
   ${man.length ? `<h2 class="sub">Mañana</h2><p class="note">${man.map(t => esc(t.nombre)).join(' · ')}</p>` : ''}</div>`;
@@ -168,6 +170,7 @@ function vTareas() {
     <div class="g">${d.tipo === 'ord' ? `<label>Cada cuántos días<input type="number" name="cada" min="1" max="365" required value="${esc(d.cada)}"></label>` : ''}
       <label>${S.edit ? 'Próxima fecha' : 'Primera vez'}<input type="date" name="proxima" value="${esc(d.proxima || '')}" ${d.tipo === 'ord' ? 'required' : ''}></label>
       <label>Puntos<input type="number" name="valor" min="0" max="1000" required value="${esc(d.valor)}"></label>
+      <label class="chk" style="grid-column:1/-1"><input type="checkbox" name="postergable" ${d.postergable ? 'checked' : ''}><span>Se puede posponer (si no se hace, pasa sola al día siguiente; si no, se descarta)</span></label>
       <label>Responsable sugerido<select name="resp"><option value="">Cualquiera</option>${us.map(u => `<option value="${esc(u.id)}" ${d.resp === u.id ? 'selected' : ''}>${esc(u.nombre || u.email)}</option>`).join('')}</select></label></div>
     <label>Nota (opcional)<input name="nota" maxlength="200" value="${esc(d.nota)}" placeholder="Ej.: usar el producto del estante de arriba"></label>
     <div class="row"><button class="b do" type="submit" ${S.busy ? 'disabled' : ''}>${S.edit ? 'Guardar cambios' : 'Crear tarea'}</button>
@@ -184,16 +187,16 @@ function vPanel() {
   const tars = Object.values(tareas).sort((a, b) => b.h - a.h || (b.pp + b.auto) - (a.pp + a.auto));
   const log = evs.filter(e => !S.ftipo || e.tipo === S.ftipo).sort((a, b) => b.ts - a.ts).slice(0, 150);
   const desc = e => ({ hecha: `Hecha al ${e.pct}% · +${e.puntos} pts`, pospuesta: `Pospuesta ${dias(e.dias || 1)} → ${fD(e.hasta)}`, auto: `Pasó sola a ${fD(e.hasta)} (${dias(e.dias || 1)} sin decidir)`,
-    cancelada: `Cancelada → vuelve ${fD(e.hasta)}`, creada: 'Creada', reprogramada: `Reprogramada → ${fD(e.hasta)}`, editada: 'Editada', archivada: 'Archivada', restaurada: 'Restaurada' }[e.tipo] || e.tipo);
+    cancelada: `Cancelada → vuelve ${fD(e.hasta)}`, descartada: `Descartada (no se hizo)${e.hasta ? ' → vuelve ' + fD(e.hasta) : ''}`, creada: 'Creada', reprogramada: `Reprogramada → ${fD(e.hasta)}`, editada: 'Editada', archivada: 'Archivada', restaurada: 'Restaurada' }[e.tipo] || e.tipo);
   return `<div class="wide"><div class="sh"><h2>Panel de la casa</h2><p>Qué se hizo, quién lo hizo y qué se fue postergando.</p></div>
   <div class="row" style="margin-bottom:16px">${[7, 30, 90].map(n => `<button class="b sm ${S.rTo === hoy() && S.rFrom === addD(hoy(), -(n - 1)) ? 'on' : ''}" type="button" data-act="rng" data-n="${n}">Últimos ${n} días</button>`).join('')}
   <label class="row">Desde <input type="date" id="rFrom" value="${esc(S.rFrom)}"></label><label class="row">Hasta <input type="date" id="rTo" value="${esc(S.rTo)}"></label></div>
   <div class="kpis"><div class="kpi main"><b>${k.hechas}</b><span>tareas hechas</span></div><div class="kpi"><b>${k.pctProm ? k.pctProm + '%' : '—'}</b><span>completitud promedio</span></div>
-  <div class="kpi"><b>${k.posp + k.auto}</b><span>postergaciones (${k.posp} a mano, ${k.auto} automáticas)</span></div><div class="kpi"><b>${k.canc}</b><span>canceladas</span></div></div>
+  <div class="kpi"><b>${k.posp + k.auto}</b><span>postergaciones (${k.posp} a mano, ${k.auto} automáticas)</span></div><div class="kpi"><b>${k.canc}</b><span>canceladas${k.desc ? ` (${k.desc} descartadas aparte)` : ''}</span></div></div>
   <div class="cols"><section><h2 class="sub">Puntaje por persona</h2>${pers.length ? pers.map(([id, p]) => `<div class="bar" style="--c:${esc(col(id))}"><div class="t">${who(id)}<span>${p.pts} pts</span></div><div class="tr"><i style="width:${(p.pts / max) * 100}%"></i></div><small>${p.n} hechas · ${p.n ? Math.round(p.pctSum / p.n) : 0}% promedio · pospuso ${p.pp} · canceló ${p.c}</small></div>`).join('') : '<p class="note">Sin actividad en este período.</p>'}</section>
   <section><h2 class="sub">Por tarea</h2>${tars.length ? `<table class="stack"><thead><tr><th>Tarea</th><th class="num">Hechas</th><th class="num">% prom.</th><th>Quién</th><th class="num">Postergada</th><th class="num">Cancelada</th></tr></thead><tbody>
   ${tars.map(t => `<tr><td><b>${esc(t.nombre)}</b></td><td class="num">${t.h}</td><td class="num">${t.h ? Math.round(t.pctSum / t.h) + '%' : '—'}</td><td>${Object.entries(t.quien).map(([id, n]) => `${esc(nm(id))} ×${n}`).join(', ')}</td><td class="num">${t.pp + t.auto ? `${t.pp + t.auto}${t.auto ? ` <small>(${t.auto} auto)</small>` : ''}` : '0'}</td><td class="num">${t.c}</td></tr>`).join('')}</tbody></table>` : '<p class="note">Sin datos.</p>'}</section></div>
-  <div class="row" style="justify-content:space-between;margin-top:32px"><h2 style="font-size:21px">Registro</h2><select id="ftipo" aria-label="Filtrar registro"><option value="">Todo</option>${['hecha', 'pospuesta', 'auto', 'cancelada', 'creada', 'reprogramada', 'editada', 'archivada'].map(x => `<option value="${x}" ${S.ftipo === x ? 'selected' : ''}>${{ auto: 'Automáticas' }[x] || cap(x) + 's'}</option>`).join('')}</select></div>
+  <div class="row" style="justify-content:space-between;margin-top:32px"><h2 style="font-size:21px">Registro</h2><select id="ftipo" aria-label="Filtrar registro"><option value="">Todo</option>${['hecha', 'pospuesta', 'auto', 'cancelada', 'descartada', 'creada', 'reprogramada', 'editada', 'archivada'].map(x => `<option value="${x}" ${S.ftipo === x ? 'selected' : ''}>${{ auto: 'Automáticas' }[x] || cap(x) + 's'}</option>`).join('')}</select></div>
   ${S.rLoading ? '<p class="note">Cargando período…</p>' : ''}<ul class="log">${log.map(e => `<li><time>${fD(e.fecha)}</time><span>${who(e.por)} · <b>${esc(e.nombre)}</b> · ${esc(desc(e))}</span></li>`).join('') || '<li class="note">Nada para mostrar.</li>'}</ul></div>`;
 }
 
@@ -244,6 +247,7 @@ async function pushAccion(fn, ok) {
 document.addEventListener('click', async e => {
   const b = e.target.closest('[data-act]'); if (!b) return;
   const art = b.closest('article[data-id]'), t = art ? S.tareas.get(art.dataset.id) : null, A = b.dataset.act;
+  if (A === 'sel') { S.sel = S.sel === t.id ? null : t.id; S.open = null; S.pv = {}; return render(); }
   if (A === 'open') { const k = b.dataset.k; S.open = S.open?.id === t.id && S.open.k === k ? null : { id: t.id, k }; S.pv = {}; return render(); }
   if (A === 'done') return hacer(t, +b.dataset.p);
   if (A === 'post') return pospo(t, +b.dataset.d);
@@ -252,7 +256,7 @@ document.addEventListener('click', async e => {
   if (A === 'agn') { S.agN = +b.dataset.n; return render(); }
   if (A === 'rng') { S.rTo = hoy(); S.rFrom = addD(hoy(), -(+b.dataset.n - 1)); return cargarRango(); }
   if (A === 'idea') { const [n, c, v] = IDEAS[+b.dataset.i]; Object.assign(S.draft, { nombre: n, tipo: 'ord', cada: c, valor: v }); return render(); }
-  if (A === 'edit') { const x = S.tareas.get(b.dataset.id); S.edit = x.id; S.draft = { nombre: x.nombre, tipo: x.tipo, cada: x.cada || 1, proxima: x.proxima || '', valor: x.valor, resp: x.resp || '', nota: x.nota || '' }; render(); return scrollTo({ top: 0, behavior: 'smooth' }); }
+  if (A === 'edit') { const x = S.tareas.get(b.dataset.id); S.edit = x.id; S.draft = { nombre: x.nombre, tipo: x.tipo, cada: x.cada || 1, proxima: x.proxima || '', valor: x.valor, resp: x.resp || '', nota: x.nota || '', postergable: !!x.postergable }; render(); return scrollTo({ top: 0, behavior: 'smooth' }); }
   if (A === 'cedit') { S.edit = null; S.draft = nuevoDraft(); return render(); }
   if (A === 'arch-t') { S.showArch = !S.showArch; return render(); }
   if (A === 'arch') return archivar();
@@ -269,7 +273,7 @@ document.addEventListener('click', async e => {
 document.addEventListener('input', e => {
   const el = e.target;
   if (el.dataset.f) S.pv[el.dataset.f] = el.value;
-  if (el.form?.id === 'tf' && el.name) { S.draft[el.name] = el.type === 'number' ? el.value : el.value; if (el.name === 'tipo') render(); }
+  if (el.form?.id === 'tf' && el.name) { S.draft[el.name] = el.type === 'checkbox' ? el.checked : el.value; if (el.name === 'tipo') render(); }
 });
 document.addEventListener('change', e => {
   const el = e.target;
@@ -283,8 +287,12 @@ document.addEventListener('change', e => {
   }
   if (el.form?.id === 'tf' && el.name === 'tipo') { S.draft.tipo = el.value; render(); }
 });
+document.addEventListener('keydown', e => {
+  const el = e.target;
+  if ((e.key === 'Enter' || e.key === ' ') && el.matches?.('[data-act="sel"]')) { e.preventDefault(); el.click(); }
+});
 document.addEventListener('focusout', () => setTimeout(() => { if (dirty) render(); }, 0));
-window.addEventListener('hashchange', () => { const v = location.hash.slice(1); if (VIEWS[v]) { document.activeElement?.blur?.(); S.view = v; S.open = null; render(); } });
+window.addEventListener('hashchange', () => { const v = location.hash.slice(1); if (VIEWS[v]) { document.activeElement?.blur?.(); S.view = v; S.sel = null; S.open = null; render(); } });
 
 document.addEventListener('submit', async e => {
   e.preventDefault();
@@ -303,7 +311,7 @@ document.addEventListener('submit', async e => {
 async function guardarTarea(fd) {
   const h = hoy(), tipo = fd.tipo === 'ext' ? 'ext' : 'ord';
   const body = { nombre: fd.nombre.trim(), tipo, cada: tipo === 'ord' ? Math.max(1, Math.min(365, Math.trunc(+fd.cada || 1))) : null,
-    valor: Math.max(0, Math.min(1000, Math.trunc(+fd.valor || 0))), resp: fd.resp || null, nota: (fd.nota || '').trim(), proxima: fd.proxima || null };
+    valor: Math.max(0, Math.min(1000, Math.trunc(+fd.valor || 0))), resp: fd.resp || null, nota: (fd.nota || '').trim(), proxima: fd.proxima || null, postergable: fd.postergable === 'on' };
   if (!body.nombre) return toast('Poné un nombre.');
   if (tipo === 'ord' && !body.proxima) return toast('Elegí cuándo empieza.');
   if (S.busy) return; S.busy = true; render();
@@ -368,7 +376,7 @@ function escuchar() {
     store = cfg && !location.search.includes('demo') ? await (await import('./store-firebase.js')).crearStore(CONFIG) : (await import('./store-demo.js')).crearStore();
   } catch (er) { S.pantalla = 'error'; S.err = 'No se pudo iniciar: ' + (er?.message || er); return render(); }
   store.onAuth(async u => {
-    unsub.forEach(f => f()); unsub = []; S.user = u; S.listo = false; S.open = null; S.perfil = null; S.err = '';
+    unsub.forEach(f => f()); unsub = []; S.user = u; S.listo = false; S.sel = null; S.open = null; S.perfil = null; S.err = '';
     if (!u) { S.pantalla = 'login'; return render(); }
     S.pantalla = 'cargando'; render();
     try {

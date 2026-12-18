@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
-import { addD, diff, hecha, posponer, cancelar, siguienteCiclo, arrastrar, ocurrencias, estadisticas, puntos } from '../public/logic.js';
+import { addD, diff, hecha, posponer, cancelar, siguienteCiclo, cicloDesde, arrastrar, ordenPendientes, ocurrencias, estadisticas, puntos } from '../public/logic.js';
 
 const h = '2026-12-04';
-const ord = { nombre: 'Barrer', tipo: 'ord', cada: 3, valor: 15, proxima: h, ultima: null, posp: 2, activa: true, rev: 4 };
+const ord = { nombre: 'Barrer', tipo: 'ord', cada: 3, valor: 15, proxima: h, ultima: null, posp: 2, postergable: true, activa: true, rev: 4 };
 const ext = { nombre: 'Vidrios', tipo: 'ext', cada: null, valor: 40, proxima: h, ultima: null, posp: 0, activa: true, rev: 0 };
 
 assert.equal(addD('2026-12-30', 3), '2027-01-02');
@@ -23,6 +23,8 @@ assert.equal(posponer(ord, { h, dias: 2 }).proxima, '2026-12-06');
 assert.equal(posponer(ord, { h, dias: 2 }).posp, 3);
 assert.equal(posponer({ ...ord, proxima: '2026-12-10' }, { h, dias: 1 }).proxima, '2026-12-11');
 assert.throws(() => posponer(ord, { h, dias: 0 }));
+assert.throws(() => posponer({ ...ord, postergable: false }, { h, dias: 1 }), /no se puede posponer/);
+assert.throws(() => posponer({ ...ord, postergable: undefined }, { h, dias: 1 }), /no se puede posponer/); // tareas viejas: no postergables
 
 // cancelar
 assert.equal(cancelar(ord, { h }).proxima, '2026-12-07');
@@ -35,6 +37,21 @@ const a = arrastrar({ ...ord, proxima: '2026-12-01' }, h);
 assert.equal(a.next.proxima, h); assert.equal(a.dias, 3); assert.equal(a.next.posp, 5);
 assert.equal(arrastrar(ord, h), null);
 assert.equal(arrastrar({ ...ord, activa: false, proxima: '2026-12-01' }, h), null);
+assert.equal(a.tipo, 'auto');
+
+// descartar (no postergables)
+const np = { ...ord, postergable: false };
+let d = arrastrar({ ...np, cada: 1, proxima: '2026-12-03' }, h);
+assert.equal(d.tipo, 'descartada'); assert.equal(d.next.proxima, h); assert.equal(d.next.posp, 2); assert.equal(d.desde, '2026-12-03');
+assert.equal(arrastrar({ ...np, proxima: '2026-12-03' }, h).next.proxima, '2026-12-06'); // 3 + 3
+assert.equal(arrastrar({ ...np, proxima: '2026-12-01' }, h).next.proxima, h);            // 1 + 3 = 4 (hoy le toca)
+d = arrastrar({ ...ext, proxima: '2026-12-02' }, h);
+assert.equal(d.tipo, 'descartada'); assert.equal(d.next.proxima, null);
+assert.equal(arrastrar(np, h), null);
+assert.equal(cicloDesde({ ...ord, proxima: '2026-11-25' }, h), '2026-12-04');
+
+// orden de pendientes: primero las nuevas
+assert.deepEqual([{ nombre: 'B', posp: 2 }, { nombre: 'C' }, { nombre: 'A', posp: 0 }, { nombre: 'D', posp: 1 }].sort(ordenPendientes).map(x => x.nombre), ['A', 'C', 'D', 'B']);
 
 // ocurrencias
 const oc = ocurrencias(ord, h, addD(h, 6), h);
@@ -50,7 +67,9 @@ const s = estadisticas([
   { tipo: 'auto', tareaId: 't', nombre: 'Barrer', por: 'sistema', dias: 2 },
   { tipo: 'cancelada', tareaId: 'u', nombre: 'Vidrios', por: 'b' },
   { tipo: 'creada', tareaId: 'u', nombre: 'Vidrios', por: 'b' },
+  { tipo: 'descartada', tareaId: 'u', nombre: 'Vidrios', por: 'sistema' },
 ]);
+assert.equal(s.k.desc, 1); assert.equal(s.tareas.u.desc, 1); assert.equal(s.personas.sistema, undefined);
 assert.equal(s.k.hechas, 2); assert.equal(s.k.pctProm, 90); assert.equal(s.k.posp, 1); assert.equal(s.k.auto, 2); assert.equal(s.k.canc, 1);
 assert.equal(s.personas.a.pts, 12); assert.equal(s.personas.a.pp, 1); assert.equal(s.tareas.t.auto, 2);
 console.log('OK: todas las pruebas pasaron');
