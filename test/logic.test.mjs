@@ -11,12 +11,16 @@ assert.equal(diff('2026-12-01', h), 3);
 
 // hecha
 let r = hecha(ord, { h, uid: 'a', pct: 90 });
-assert.equal(r.proxima, '2026-12-07'); assert.equal(r.ultima, h); assert.equal(r.posp, 0); assert.equal(r.ultimaPor, 'a');
+assert.equal(r.proxima, '2026-12-07'); assert.equal(r.ultima, h); assert.equal(r.ultimaPct, 90); assert.equal(r.posp, 0); assert.equal(r.ultimaPor, 'a');
 assert.throws(() => hecha(r, { h, uid: 'a', pct: 90 }), /mismo día/);
 assert.throws(() => hecha(ord, { h, uid: 'a', pct: 50 }));
 assert.equal(hecha(ext, { h, uid: 'a', pct: 100 }).proxima, null);
 assert.equal(hecha(ext, { h, uid: 'a', pct: 100, proxima: '2027-01-10' }).proxima, '2027-01-10');
 assert.throws(() => hecha(ext, { h, uid: 'a', pct: 100, proxima: h }));
+// fuera de plan: ordinaria que tocaba más adelante -> el ciclo arranca desde hoy; extraordinaria conserva su fecha futura
+assert.equal(hecha({ ...ord, proxima: '2026-12-10' }, { h, uid: 'a', pct: 80 }).proxima, '2026-12-07');
+assert.equal(hecha({ ...ext, proxima: '2026-12-20' }, { h, uid: 'a', pct: 80 }).proxima, '2026-12-20');
+assert.equal(hecha({ ...ext, proxima: '2026-12-20' }, { h, uid: 'a', pct: 80, proxima: '2027-01-05' }).proxima, '2027-01-05');
 
 // posponer
 assert.equal(posponer(ord, { h, dias: 2 }).proxima, '2026-12-06');

@@ -28,8 +28,8 @@ const eventos = [
 r = armarAvisos({ usuarios, tareas, eventos, hoy, hora: 21, dia: 0 });
 assert.deepEqual(r.map(x => x.tag), ['noche', 'semanal', 'semanal']);
 assert.equal(r[0].title, 'Quedan 2 tareas sin decidir');
-assert.equal(r[1].title, 'Resumen de la semana: ganó Caro');
-assert.equal(r[1].body, 'Caro sumó 20 pts · 2 tareas hechas · 2 postergaciones');
+assert.equal(r[1].title, 'Resumen de la semana: 2 tareas hechas');
+assert.equal(r[1].body, 'Más activa: Caro (1) · 2 postergaciones');
 assert.equal(armarAvisos({ usuarios, tareas, hoy, hora: 22, dia: 1 })[0].uid, 'b');
 assert.equal(armarAvisos({ usuarios, tareas: [], hoy, hora: 8, dia: 1 }).length, 0);
 

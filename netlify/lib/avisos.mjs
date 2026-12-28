@@ -48,10 +48,11 @@ function resumenSemana(usuarios, eventos, hoy) {
   const desde = addD(hoy, -6), ev = eventos.filter(e => e.fecha >= desde && e.fecha <= hoy);
   const hechas = ev.filter(e => e.tipo === 'hecha');
   if (!hechas.length) return null;
-  const pts = {};
-  for (const e of hechas) pts[e.por] = (pts[e.por] || 0) + (e.puntos || 0);
-  const [top, p] = Object.entries(pts).sort((a, b) => b[1] - a[1])[0];
+  const n = {};
+  for (const e of hechas) n[e.por] = (n[e.por] || 0) + 1;
+  const [top, c] = Object.entries(n).sort((a, b) => b[1] - a[1])[0];
   const nom = usuarios.find(u => u.id === top)?.nombre || 'Alguien';
   const posp = ev.filter(e => e.tipo === 'pospuesta').length + ev.filter(e => e.tipo === 'auto').reduce((s, e) => s + (e.dias || 1), 0);
-  return { title: `Resumen de la semana: ganó ${nom}`, body: `${nom} sumó ${p} pts · ${hechas.length} tareas hechas · ${posp} postergaciones` };
+  return { title: `Resumen de la semana: ${hechas.length === 1 ? '1 tarea hecha' : hechas.length + ' tareas hechas'}`,
+    body: `Más activa: ${nom} (${c}) · ${posp === 1 ? '1 postergación' : posp + ' postergaciones'}` };
 }

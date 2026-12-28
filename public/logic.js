@@ -24,8 +24,9 @@ export function hecha(cur, { h, uid, pct, proxima }) {
   if (!PCTS.includes(pct)) throw new UxError('Elegí qué tan completa quedó (70 a 100 %).');
   if (cur.ultima === h) throw new UxError('Esta tarea ya se hizo hoy: no se repite el mismo día.');
   if (cur.tipo === 'ext' && proxima && proxima <= h) throw new UxError('La próxima vez tiene que ser después de hoy.');
-  return { ...cur, ultima: h, ultimaPor: uid, posp: 0,
-    proxima: cur.tipo === 'ord' ? addD(h, cur.cada || 1) : (proxima || null) };
+  // Extraordinaria hecha antes de su fecha y sin elegir la próxima: conserva la fecha que ya tenía.
+  return { ...cur, ultima: h, ultimaPor: uid, ultimaPct: pct, posp: 0,
+    proxima: cur.tipo === 'ord' ? addD(h, cur.cada || 1) : (proxima || (cur.proxima > h ? cur.proxima : null)) };
 }
 
 /** Posponer X días desde la fecha planificada (o desde hoy si ya venció). */
